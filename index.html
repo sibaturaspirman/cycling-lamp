@@ -53,7 +53,7 @@
 
   /* ── Connect button ── */
   #connect-btn {
-    position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+    position: fixed; bottom: 18px; right: 18px;
     background: rgba(4,4,14,0.72); backdrop-filter: blur(6px);
     border: 1px solid rgba(0,240,255,0.35); border-radius: 24px;
     color: #00f0ff; font-family: inherit; font-size: 10px; letter-spacing: 3px;
@@ -68,7 +68,7 @@
 
   /* ── Source pill ── */
   #source-pill {
-    position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%);
+    position: fixed; bottom: 56px; right: 18px;
     font-size: 9px; letter-spacing: 2px; text-transform: uppercase;
     padding: 4px 14px; border-radius: 20px; border: 1px solid; pointer-events: none;
   }
@@ -94,7 +94,7 @@
 
   /* ── Keyboard hint ── */
   #kbd-hint {
-    position: fixed; bottom: 10px; right: 14px;
+    position: fixed; bottom: 10px; left: 14px;
     color: rgba(255,255,255,0.2); font-size: 9px; letter-spacing: 1px; pointer-events: none;
   }
 
@@ -114,10 +114,6 @@
   <div class="hud-box">
     <div class="hud-label">RPM</div>
     <div class="hud-value" id="hud-rpm">0</div>
-  </div>
-  <div class="hud-box" style="text-align:center">
-    <div class="hud-label">Laps</div>
-    <div class="hud-value" id="hud-laps">0</div>
   </div>
   <div class="hud-box" style="text-align:right">
     <div class="hud-label">Speed</div>
@@ -501,7 +497,6 @@ function updateLights(dt) {
 function renderHud(onCount) {
   document.getElementById('hud-rpm').textContent   = Math.round(telemetry.rpm);
   document.getElementById('hud-speed').textContent = telemetry.speedKmh.toFixed(1);
-  document.getElementById('hud-laps').textContent  = effectiveLaps();
   document.getElementById('lamp-count').textContent = `${onCount} / ${lamps.length} lights`;
   const pct = lamps.length > 0 ? (onCount / lamps.length * 100) : 0;
   document.getElementById('power-fill').style.width = pct + '%';
