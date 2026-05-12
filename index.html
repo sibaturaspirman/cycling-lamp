@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LAMP ARENA — Cycling Light Game</title>
+<style>
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #000; overflow: hidden; font-family: ui-monospace, 'Cascadia Code', monospace; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+
+  /* ── HUD corners ── */
+  #hud {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    padding: 18px 22px; pointer-events: none; gap: 12px;
+  }
+  .hud-box {
+    background: rgba(4, 4, 14, 0.72);
+    border: 1px solid rgba(0, 240, 255, 0.22);
+    border-radius: 10px;
+    padding: 10px 18px;
+    backdrop-filter: blur(6px);
+    min-width: 100px;
+  }
+  .hud-label { font-size: 9px; letter-spacing: 3px; color: rgba(0,240,255,0.5); text-transform: uppercase; margin-bottom: 2px; }
+  .hud-value { font-size: 30px; font-weight: 700; line-height: 1; color: #e0f8ff; }
+  .hud-unit  { font-size: 10px; color: rgba(0,240,255,0.45); margin-top: 1px; }
+
+  /* ── Power bar ── */
+  #power-wrap {
+    position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
+    width: min(560px, 88vw); pointer-events: none;
+  }
+  #power-label {
+    text-align: center; font-size: 9px; letter-spacing: 4px; text-transform: uppercase;
+    color: rgba(0,240,255,0.5); margin-bottom: 7px;
+  }
+  #power-track {
+    height: 7px; background: rgba(0,240,255,0.08);
+    border: 1px solid rgba(0,240,255,0.18); border-radius: 4px; overflow: hidden;
+  }
+  #power-fill {
+    height: 100%; width: 0%; border-radius: 4px;
+    background: linear-gradient(90deg, #ff9f0a 0%, #00f0ff 60%, #ffffff 100%);
+    box-shadow: 0 0 12px rgba(0,240,255,0.6);
+    transition: width 0.08s linear;
+  }
+  #lamp-count {
+    text-align: center; font-size: 11px; letter-spacing: 2px;
+    color: rgba(0,240,255,0.55); margin-top: 6px;
+  }
+
+  /* ── Connect button ── */
+  #connect-btn {
+    position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+    background: rgba(4,4,14,0.72); backdrop-filter: blur(6px);
+    border: 1px solid rgba(0,240,255,0.35); border-radius: 24px;
+    color: #00f0ff; font-family: inherit; font-size: 10px; letter-spacing: 3px;
+    padding: 9px 24px; cursor: pointer; pointer-events: all; text-transform: uppercase;
+    transition: background 0.18s, border-color 0.18s, color 0.18s;
+  }
+  #connect-btn:hover:not([disabled]) { background: rgba(0,240,255,0.12); border-color: #00f0ff; }
+  #connect-btn[data-state="connected"]  { border-color: #00ff88; color: #00ff88; }
+  #connect-btn[data-state="connecting"] { border-color: #ffd60a; color: #ffd60a; }
+  #connect-btn[data-state="error"]      { border-color: #ff3a4d; color: #ff3a4d; }
+  #connect-btn[disabled] { opacity: 0.3; cursor: not-allowed; }
+
+  /* ── Source pill ── */
+  #source-pill {
+    position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%);
+    font-size: 9px; letter-spacing: 2px; text-transform: uppercase;
+    padding: 4px 14px; border-radius: 20px; border: 1px solid; pointer-events: none;
+  }
+  .source-mock     { color: rgba(255,214,10,0.65); border-color: rgba(255,214,10,0.25); }
+  .source-webserial{ color: rgba(0,255,136,0.85);  border-color: rgba(0,255,136,0.35); }
+
+  /* ── Toast ── */
+  #toast-rail {
+    position: fixed; top: 70px; left: 50%; transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    pointer-events: none; z-index: 200;
+  }
+  .toast {
+    background: rgba(4,4,14,0.82); border: 1px solid rgba(0,240,255,0.45);
+    border-radius: 20px; color: #00f0ff; font-size: 11px; letter-spacing: 3px;
+    padding: 8px 22px; backdrop-filter: blur(6px);
+    animation: toastIn 0.25s ease;
+  }
+  @keyframes toastIn {
+    from { opacity: 0; transform: translateY(-8px) scale(0.92); }
+    to   { opacity: 1; transform: translateY(0)    scale(1);    }
+  }
+
+  /* ── Keyboard hint ── */
+  #kbd-hint {
+    position: fixed; bottom: 10px; right: 14px;
+    color: rgba(255,255,255,0.2); font-size: 9px; letter-spacing: 1px; pointer-events: none;
+  }
+
+  /* ── Full-power flash overlay ── */
+  #fullpower {
+    position: fixed; inset: 0; pointer-events: none; z-index: 150;
+    background: radial-gradient(ellipse at center, rgba(255,255,255,0.18) 0%, transparent 70%);
+    opacity: 0; transition: opacity 0.4s;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<!-- HUD -->
+<div id="hud">
+  <div class="hud-box">
+    <div class="hud-label">RPM</div>
+    <div class="hud-value" id="hud-rpm">0</div>
+  </div>
+  <div class="hud-box" style="text-align:center">
+    <div class="hud-label">Laps</div>
+    <div class="hud-value" id="hud-laps">0</div>
+  </div>
+  <div class="hud-box" style="text-align:right">
+    <div class="hud-label">Speed</div>
+    <div class="hud-value" id="hud-speed">0.0</div>
+    <div class="hud-unit">km/h</div>
+  </div>
+</div>
+
+<button id="connect-btn" data-state="idle"><span id="connect-btn-label">CONNECT ARDUINO</span></button>
+
+<div id="power-wrap">
+  <div id="power-label">Power Grid</div>
+  <div id="power-track"><div id="power-fill"></div></div>
+  <div id="lamp-count">0 / 0 lights</div>
+</div>
+
+<div id="source-pill" class="source-mock"><span id="source-text">MOCK · keyboard</span></div>
+<div id="toast-rail"></div>
+<div id="fullpower"></div>
+<div id="kbd-hint">W · ACCELERATE &nbsp;|&nbsp; S · BRAKE &nbsp;|&nbsp; SPACE · LAP &nbsp;|&nbsp; R · RESET</div>
+
+<!-- Three.js via CDN importmap -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.168.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.168.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer }  from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass }      from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass }      from 'three/addons/postprocessing/OutputPass.js';
+import { OrbitControls }   from 'three/addons/controls/OrbitControls.js';
+
+// ─────────────────────────────────────────────────────────────────
+// Config
+// ─────────────────────────────────────────────────────────────────
+const MAX_RPM = 800;   // 400 RPM = medium (50% lights), 800 RPM = full power
+
+// Each ring: { count, radius, height, onColor, offColor }
+// Lamps are ordered inner-first so lower RPM powers inner ring first.
+const RINGS = [
+  { count:  6, radius:  4.0, height: 5.0, onColor: 0xffb347, offColor: 0x111118 },
+  { count: 10, radius:  8.0, height: 6.0, onColor: 0xffd060, offColor: 0x111118 },
+  { count: 14, radius: 12.5, height: 7.2, onColor: 0x60d0ff, offColor: 0x111118 },
+  { count: 12, radius: 17.5, height: 8.5, onColor: 0x00f0ff, offColor: 0x111118 },
+];
+const TOTAL_LAMPS = RINGS.reduce((s, r) => s + r.count, 0);
+
+// ─────────────────────────────────────────────────────────────────
+// Renderer / Scene / Camera
+// ─────────────────────────────────────────────────────────────────
+let W = window.innerWidth, H = window.innerHeight;
+
+const canvas   = document.getElementById('game');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.setSize(W, H, false);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x03030a);
+scene.fog = new THREE.FogExp2(0x03030a, 0.025);
+
+const camera = new THREE.PerspectiveCamera(52, W / H, 0.1, 300);
+camera.position.set(0, 14, 26);
+camera.lookAt(0, 2, 0);
+
+// Minimal ambient so geometry is barely visible when off
+scene.add(new THREE.AmbientLight(0x060610, 1.0));
+
+// Controls — user can orbit/pan to inspect the scene
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 3, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.minDistance = 6;
+controls.maxDistance = 60;
+controls.maxPolarAngle = Math.PI * 0.48;  // don't go below floor
+
+// Bloom post-processing
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), 1.4, 0.7, 0.35);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+// ─────────────────────────────────────────────────────────────────
+// Floor
+// ─────────────────────────────────────────────────────────────────
+function buildFloor() {
+  const floorMat = new THREE.MeshStandardMaterial({
+    color: 0x07070f, roughness: 0.35, metalness: 0.55,
+  });
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(28, 72), floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  scene.add(floor);
+
+  // Subtle grid on top so you can see the space
+  const grid = new THREE.GridHelper(50, 50, 0x0e1a30, 0x090d1a);
+  grid.position.y = 0.005;
+  grid.material.transparent = true;
+  grid.material.opacity = 0.6;
+  scene.add(grid);
+
+  // Outer dark ground plane to fill horizon
+  const outer = new THREE.Mesh(
+    new THREE.PlaneGeometry(400, 400),
+    new THREE.MeshStandardMaterial({ color: 0x020206, roughness: 1 }),
+  );
+  outer.rotation.x = -Math.PI / 2;
+  outer.position.y = -0.01;
+  scene.add(outer);
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Center stage
+// ─────────────────────────────────────────────────────────────────
+let centerRing, centerRingMat;
+function buildStage() {
+  // Plinth
+  const plinthMat = new THREE.MeshStandardMaterial({
+    color: 0x080820, emissive: 0x000830, emissiveIntensity: 1,
+    metalness: 0.85, roughness: 0.15,
+  });
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.8, 0.45, 24), plinthMat);
+  plinth.position.y = 0.225;
+  scene.add(plinth);
+
+  // Glowing ring on top
+  centerRingMat = new THREE.MeshStandardMaterial({
+    color: 0x00f0ff, emissive: 0x00f0ff, emissiveIntensity: 0.4,
+  });
+  centerRing = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.045, 10, 40), centerRingMat);
+  centerRing.position.y = 0.46;
+  centerRing.rotation.x = Math.PI / 2;
+  scene.add(centerRing);
+
+  // Small neon disc on the very top face
+  const discMat = new THREE.MeshStandardMaterial({
+    color: 0x000820, emissive: 0x001850, emissiveIntensity: 1,
+  });
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(1.48, 24), discMat);
+  disc.rotation.x = -Math.PI / 2;
+  disc.position.y = 0.45;
+  scene.add(disc);
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Lamps
+// ─────────────────────────────────────────────────────────────────
+// Each entry: { group, bulbMat, pointLight, floorDiscMat, currentIntensity, targetOn }
+const lamps = [];
+
+function buildLampPost(x, z, height, onColor) {
+  const group = new THREE.Group();
+  group.position.set(x, 0, z);
+
+  // ── Pole ──
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x111124, metalness: 0.8, roughness: 0.35 });
+  const pole = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.045, 0.075, height, 8),
+    poleMat,
+  );
+  pole.position.y = height / 2;
+  group.add(pole);
+
+  // ── Shade (inverted cone) ──
+  const shadeMat = new THREE.MeshStandardMaterial({ color: 0x191928, metalness: 0.7, roughness: 0.3, side: THREE.DoubleSide });
+  const shade = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.3, 10, 1, true), shadeMat);
+  shade.rotation.x = Math.PI;        // open end faces down
+  shade.position.y = height + 0.04;
+  group.add(shade);
+
+  // ── Cap ring ──
+  const capMat = new THREE.MeshStandardMaterial({ color: 0x222240, metalness: 0.9, roughness: 0.2 });
+  const cap = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.025, 8, 18), capMat);
+  cap.rotation.x = Math.PI / 2;
+  cap.position.y = height + 0.19;
+  group.add(cap);
+
+  // ── Bulb — starts OFF ──
+  const bulbMat = new THREE.MeshStandardMaterial({
+    color: 0x1a1a24,
+    emissive: new THREE.Color(onColor),
+    emissiveIntensity: 0,   // OFF
+    roughness: 0.15,
+    metalness: 0.05,
+  });
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 10), bulbMat);
+  bulb.position.y = height - 0.02;
+  group.add(bulb);
+
+  // ── Floor glow disc (pool of light under lamp) ──
+  const floorDiscMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(onColor),
+    emissive: new THREE.Color(onColor),
+    emissiveIntensity: 0,
+    transparent: true,
+    opacity: 0,
+    roughness: 1,
+    depthWrite: false,
+  });
+  const floorDisc = new THREE.Mesh(new THREE.CircleGeometry(1.6, 20), floorDiscMat);
+  floorDisc.rotation.x = -Math.PI / 2;
+  floorDisc.position.y = 0.006;
+  group.add(floorDisc);
+
+  scene.add(group);
+
+  // Point light (lives in world space, not the group — avoids double-transform)
+  const pl = new THREE.PointLight(onColor, 0, 14);
+  pl.position.set(x, height - 0.02, z);
+  scene.add(pl);
+
+  return { group, bulbMat, floorDiscMat, pointLight: pl, currentIntensity: 0, targetOn: false };
+}
+
+function buildAllLamps() {
+  for (const ring of RINGS) {
+    for (let i = 0; i < ring.count; i++) {
+      const angle = (i / ring.count) * Math.PI * 2;
+      lamps.push(buildLampPost(
+        Math.cos(angle) * ring.radius,
+        Math.sin(angle) * ring.radius,
+        ring.height,
+        ring.onColor,
+      ));
+    }
+  }
+  document.getElementById('lamp-count').textContent = `0 / ${lamps.length} lights`;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Game state
+// ─────────────────────────────────────────────────────────────────
+const telemetry = { rpm: 0, speedKmh: 0, laps: 0 };
+let lapBaseline = null;
+let source = 'mock';
+let lastEffectiveLaps = 0;
+let lapPulse = 0;        // counts down (seconds)
+let fullPowerShown = false;
+
+const mock = { rpm: 0, speedKmh: 0, lapAcc: 0 };
+const keys = Object.create(null);
+
+function lerp(a, b, t) { return a + (b - a) * t; }
+function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+function effectiveLaps() {
+  if (lapBaseline === null) return 0;
+  return Math.max(0, telemetry.laps - lapBaseline);
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Keyboard debug controls
+// ─────────────────────────────────────────────────────────────────
+addEventListener('keydown', (e) => {
+  keys[e.code] = true;
+  if (e.code === 'Space') {
+    // Manual lap trigger for debug
+    mock.lapAcc = Math.floor(mock.lapAcc) + 1;
+    e.preventDefault();
+  }
+  if (e.code === 'KeyR') resetGame();
+});
+addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+function resetGame() {
+  mock.rpm = 0; mock.speedKmh = 0; mock.lapAcc = 0;
+  telemetry.rpm = 0; telemetry.speedKmh = 0; telemetry.laps = 0;
+  lapBaseline = null;
+  lastEffectiveLaps = 0;
+  lapPulse = 0;
+  fullPowerShown = false;
+  lamps.forEach(l => { l.targetOn = false; });
+  toast('RESET');
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Mock simulation (keyboard drives RPM)
+// ─────────────────────────────────────────────────────────────────
+function updateMock(dt) {
+  if (source !== 'mock') return;
+
+  const accel = keys['ArrowUp']   || keys['KeyW'];
+  const brake = keys['ArrowDown'] || keys['KeyS'];
+
+  // Smooth RPM approach
+  const targetRpm = accel ? 850 : 0;
+  const k = accel ? 2.8 : (brake ? 4.5 : 1.2);
+  mock.rpm = lerp(mock.rpm, targetRpm, Math.min(1, dt * k));
+  if (!accel && mock.rpm < 1) mock.rpm = 0;
+
+  mock.speedKmh = mock.rpm * 0.26;
+  mock.lapAcc  += mock.rpm * dt / 2400;   // lap every ~2400 pedal revs
+
+  telemetry.rpm      = mock.rpm;
+  telemetry.speedKmh = mock.speedKmh;
+  telemetry.laps     = Math.floor(mock.lapAcc);
+
+  if (lapBaseline === null) lapBaseline = telemetry.laps;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Light update — core game logic
+// ─────────────────────────────────────────────────────────────────
+function updateLights(dt) {
+  lapPulse = Math.max(0, lapPulse - dt);
+
+  // Detect new laps → trigger pulse
+  const curLaps = effectiveLaps();
+  if (curLaps > lastEffectiveLaps) {
+    lastEffectiveLaps = curLaps;
+    lapPulse = 1.8;
+    toast(`LAP ${curLaps}`);
+  }
+
+  const rpmRatio   = clamp(telemetry.rpm / MAX_RPM, 0, 1);
+  const targetCount = Math.round(rpmRatio * lamps.length);
+
+  // Pulse envelope: fast sine ripple that decays
+  const pulseEnv = lapPulse > 0
+    ? Math.sin(lapPulse * 14) * 0.5 * (lapPulse / 1.8)
+    : 0;
+
+  let onCount = 0;
+  for (let i = 0; i < lamps.length; i++) {
+    const lamp = lamps[i];
+    lamp.targetOn = i < targetCount;
+
+    const goal = lamp.targetOn ? 1.0 : 0.0;
+    const speed = lamp.targetOn
+      ? 3.5 + i * 0.05   // stagger turn-on slightly
+      : 2.5;
+    lamp.currentIntensity = lerp(lamp.currentIntensity, goal, Math.min(1, dt * speed));
+
+    // Ripple: delayed by lamp index when lap pulse fires
+    const rippleDelay = (i / lamps.length) * 1.2;   // 0–1.2 s spread
+    const rippleAge   = 1.8 - lapPulse - rippleDelay;
+    const ripple = (rippleAge > 0 && rippleAge < 0.35 && lamp.targetOn)
+      ? Math.sin((rippleAge / 0.35) * Math.PI) * 0.8
+      : 0;
+
+    const eff = clamp(lamp.currentIntensity + Math.max(pulseEnv, ripple), 0, 1.4);
+
+    lamp.bulbMat.emissiveIntensity   = eff * 4.0;
+    lamp.floorDiscMat.emissiveIntensity = eff * 0.6;
+    lamp.floorDiscMat.opacity           = eff * 0.55;
+
+    lamp.pointLight.intensity = eff * 2.0;
+    lamp.pointLight.distance  = 10 + eff * 6;
+
+    if (lamp.targetOn) onCount++;
+  }
+
+  // Full-power celebration
+  if (onCount === lamps.length && !fullPowerShown && lamps.length > 0) {
+    fullPowerShown = true;
+    lapPulse = 2.5;
+    toast('⚡ FULL POWER ⚡');
+    const overlay = document.getElementById('fullpower');
+    overlay.style.opacity = '1';
+    setTimeout(() => { overlay.style.opacity = '0'; }, 600);
+  }
+  if (onCount < lamps.length) fullPowerShown = false;
+
+  return onCount;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// HUD render
+// ─────────────────────────────────────────────────────────────────
+function renderHud(onCount) {
+  document.getElementById('hud-rpm').textContent   = Math.round(telemetry.rpm);
+  document.getElementById('hud-speed').textContent = telemetry.speedKmh.toFixed(1);
+  document.getElementById('hud-laps').textContent  = effectiveLaps();
+  document.getElementById('lamp-count').textContent = `${onCount} / ${lamps.length} lights`;
+  const pct = lamps.length > 0 ? (onCount / lamps.length * 100) : 0;
+  document.getElementById('power-fill').style.width = pct + '%';
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Toast helper
+// ─────────────────────────────────────────────────────────────────
+function toast(text, isError = false) {
+  const rail = document.getElementById('toast-rail');
+  const el = document.createElement('div');
+  el.className = 'toast';
+  if (isError) {
+    el.style.color = '#ff3a4d';
+    el.style.borderColor = 'rgba(255,58,77,0.4)';
+  }
+  el.textContent = text;
+  rail.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+// ─────────────────────────────────────────────────────────────────
+// WebSerial bridge  (same wire format as webserial.js)
+//   Arduino JSON: {"rpm":84.21,"laps":137,"speed_kmh":10.62,"speed_ms":2.95}
+// ─────────────────────────────────────────────────────────────────
+const SUPPORTED = 'serial' in navigator;
+const btn   = document.getElementById('connect-btn');
+const label = document.getElementById('connect-btn-label');
+let port = null, reader = null, abortCtl = null, wsState = 'idle';
+
+if (!SUPPORTED) {
+  setWsLabel('NO WEBSERIAL', 'unsupported');
+  btn.disabled = true;
+  btn.title = 'WebSerial not available. Use Chrome / Edge / Opera over http(s)://';
+} else {
+  btn.addEventListener('click', () => {
+    wsState === 'connected' ? wDisconnect() : wConnect();
+  });
+  navigator.serial.addEventListener('disconnect', (e) => {
+    if (port && e.target === port) handleDrop('cable disconnected');
+  });
+}
+
+async function wConnect() {
+  if (wsState !== 'idle' && wsState !== 'error') return;
+  setWsState('connecting');
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200, dataBits: 8, stopBits: 1, parity: 'none', flowControl: 'none', bufferSize: 4096 });
+    try { await port.setSignals({ dataTerminalReady: true, requestToSend: false }); } catch {}
+    setWsState('connected');
+    wReadLoop().catch(err => handleDrop(err.message ?? String(err)));
+  } catch (err) {
+    if (err?.name === 'NotFoundError') { setWsState('idle'); return; }
+    console.error('[webserial] connect failed:', err);
+    flashError(err.message ?? String(err));
+  }
+}
+
+async function wDisconnect() {
+  setWsState('idle');
+  await wTeardown();
+  source = 'mock';
+  updateSourcePill();
+}
+
+async function wTeardown() {
+  if (reader)  { try { await reader.cancel(); } catch {} try { reader.releaseLock(); } catch {} reader  = null; }
+  if (abortCtl){ try { abortCtl.abort(); }      catch {} abortCtl = null; }
+  if (port)    { try { await port.close(); }    catch {} port = null; }
+}
+
+function handleDrop(reason) {
+  console.warn('[webserial] dropped:', reason);
+  flashError('disconnected: ' + reason);
+  wTeardown();
+  source = 'mock';
+  updateSourcePill();
+}
+
+class LineSplitter {
+  constructor() { this.buf = ''; }
+  transform(chunk, controller) {
+    this.buf += chunk;
+    const parts = this.buf.split(/\r?\n/);
+    this.buf = parts.pop();
+    for (const p of parts) controller.enqueue(p);
+  }
+  flush(controller) { if (this.buf) controller.enqueue(this.buf); }
+}
+
+async function wReadLoop() {
+  if (!port?.readable) throw new Error('no readable stream');
+  abortCtl = new AbortController();
+  const decoder = new TextDecoderStream();
+  port.readable.pipeTo(decoder.writable, { signal: abortCtl.signal }).catch(() => {});
+  const lineStream = decoder.readable.pipeThrough(new TransformStream(new LineSplitter()));
+  reader = lineStream.getReader();
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const line = value.trim();
+      if (!line || line[0] !== '{') continue;
+      try { applyTelemetry(JSON.parse(line)); } catch {}
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
+    reader = null;
+  }
+}
+
+function applyTelemetry(data) {
+  if ('rpm'       in data) telemetry.rpm      = +data.rpm       || 0;
+  if ('speedKmh'  in data) telemetry.speedKmh = +data.speedKmh  || 0;
+  if ('speed_kmh' in data) telemetry.speedKmh = +data.speed_kmh || 0;
+  if ('laps'      in data) telemetry.laps     = +data.laps      || 0;
+  if ('speedMs'   in data) { /* not used directly */ }
+  if (lapBaseline === null) lapBaseline = telemetry.laps;
+  if (source !== 'webserial') {
+    source = 'webserial';
+    lapBaseline = telemetry.laps;
+    updateSourcePill();
+  }
+}
+
+// Expose for external callers (e.g. a hand-rolled webserial integration)
+window.setTelemetry = applyTelemetry;
+
+function setWsState(s) {
+  wsState = s;
+  const map = { idle: 'CONNECT ARDUINO', connecting: 'CONNECTING…', connected: 'DISCONNECT', error: 'RETRY' };
+  setWsLabel(map[s] ?? s.toUpperCase(), s);
+}
+function setWsLabel(text, cls) { label.textContent = text; btn.dataset.state = cls; }
+
+let flashTimer = null;
+function flashError(msg) {
+  setWsState('error');
+  toast(msg, true);
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { if (wsState === 'error') setWsState('idle'); }, 3000);
+}
+
+function updateSourcePill() {
+  const pill = document.getElementById('source-pill');
+  const text = document.getElementById('source-text');
+  if (source === 'webserial') {
+    pill.className = 'source-webserial';
+    text.textContent = 'LIVE · WebSerial';
+  } else {
+    pill.className = 'source-mock';
+    text.textContent = 'MOCK · keyboard';
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Build scene
+// ─────────────────────────────────────────────────────────────────
+buildFloor();
+buildStage();
+buildAllLamps();
+updateSourcePill();
+
+// ─────────────────────────────────────────────────────────────────
+// Animation loop
+// ─────────────────────────────────────────────────────────────────
+let lastT = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  lastT = now;
+
+  updateMock(dt);
+  const onCount = updateLights(dt);
+  renderHud(onCount);
+
+  controls.update();
+
+  // Center ring breathes with RPM
+  const rpmNorm = clamp(telemetry.rpm / MAX_RPM, 0, 1);
+  centerRingMat.emissiveIntensity = 0.3 + rpmNorm * 3.5 + (lapPulse > 0 ? Math.sin(lapPulse * 18) * 0.5 : 0);
+  centerRing.rotation.z += dt * 0.4 * (0.1 + rpmNorm);
+
+  // Bloom ramps up with power
+  bloom.strength = 0.7 + rpmNorm * 1.2;
+
+  composer.render();
+}
+requestAnimationFrame(animate);
+
+// ─────────────────────────────────────────────────────────────────
+// Resize
+// ─────────────────────────────────────────────────────────────────
+function onResize() {
+  W = window.innerWidth; H = window.innerHeight;
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+  renderer.setSize(W, H, false);
+  composer.setSize(W, H);
+  bloom.setSize(W, H);
+  camera.aspect = W / H;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', onResize);
+addEventListener('orientationchange', onResize);
+onResize();
+</script>
+</body>
+</html>
